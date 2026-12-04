@@ -2,6 +2,8 @@ const $ = id => document.getElementById(id);
 const canvas = $('board');
 const ctx = canvas.getContext('2d');
 const W = 960, H = 540;
+const PADDLE_HALF = 60, PADDLE_SPEED = 950;
+const desktopPointer = matchMedia('(any-pointer: fine)').matches;
 const colors = ['#79e2ca', '#ffaf76'];
 const initial = {paddles: [270, 270], ball: [480, 270], scores: [0, 0], connected: [false, false], countdown: 0, winner: null};
 const params = new URLSearchParams(location.search);
@@ -25,7 +27,10 @@ let retry;
 let stopped = false;
 let dragging = null;
 let nextTarget = null;
+let mouseTarget = null;
 let lastMove = 0;
+let lastDraw = null;
+const displayPaddles = [...initial.paddles];
 let pixelWidth = W, pixelHeight = H;
 let takeAction = null;
 let uiKey = '';
@@ -125,6 +130,7 @@ function connect() {
     if (stopped || socket !== connection) return;
     dragging = null;
     nextTarget = null;
+    mouseTarget = null;
     $('countdown').hidden = true;
     panel('连接断开', '正在尝试重新连接房主。');
     status('重新连接中…');
@@ -145,6 +151,7 @@ function goHome() {
 function renderState() {
   const state = snapshot;
   const active = state.connected.every(Boolean);
+  if (!active || state.winner !== null) mouseTarget = null;
   $('leftScore').textContent = state.scores[0];
   $('rightScore').textContent = state.scores[1];
   $('roomLabel').textContent = active ? '双人已连接' : '等待玩家';
@@ -169,9 +176,15 @@ function renderState() {
 }
 
 function move(event) {
-  if (side === null || !snapshot.connected.every(Boolean) || snapshot.winner !== null) return;
+  if (side === null || socket?.readyState !== WebSocket.OPEN ||
+      !snapshot.connected.every(Boolean) || snapshot.winner !== null) return;
   const rect = canvas.getBoundingClientRect();
   nextTarget = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+  mouseTarget = null;
+  if (desktopPointer && event.pointerType === 'mouse') {
+    mouseTarget = Math.max(PADDLE_HALF, Math.min(H - PADDLE_HALF, nextTarget * H));
+    sendMove(performance.now());
+  }
 }
 
 canvas.addEventListener('pointerdown', event => {
@@ -188,12 +201,32 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, event => { if (dragging === event.pointerId) dragging = null; });
 }
 
-function draw(now) {
+function sendMove(now) {
   if (nextTarget !== null && now - lastMove >= 1000 / 45) {
     send({type: 'move', y: nextTarget});
     nextTarget = null;
     lastMove = now;
   }
+}
+
+function paddleY(index, elapsed) {
+  const received = snapshot.paddles[index];
+  if (!desktopPointer || !snapshot.connected.every(Boolean) || snapshot.winner !== null ||
+      socket?.readyState !== WebSocket.OPEN) return received;
+
+  // Mouse input can be drawn immediately. The host still resolves every collision.
+  const ownPaddle = index === side;
+  if (ownPaddle && mouseTarget === null) return received;
+  const target = ownPaddle ? mouseTarget : received;
+  const distance = PADDLE_SPEED * elapsed * (ownPaddle ? 1 : 1.5);
+  const delta = target - displayPaddles[index];
+  return displayPaddles[index] + Math.max(-distance, Math.min(distance, delta));
+}
+
+function draw(now) {
+  sendMove(now);
+  const elapsed = lastDraw === null ? 1 / 60 : Math.min(now - lastDraw, 50) / 1000;
+  lastDraw = now;
 
   ctx.setTransform(pixelWidth / W, 0, 0, pixelHeight / H, 0, 0);
   ctx.fillStyle = '#10282b';
@@ -213,9 +246,10 @@ function draw(now) {
 
   for (let i = 0; i < 2; i++) {
     const x = i === 0 ? 50 : W - 50;
+    displayPaddles[i] = paddleY(i, elapsed);
     ctx.fillStyle = colors[i];
     ctx.beginPath();
-    ctx.roundRect(x - 7, snapshot.paddles[i] - 60, 14, 120, 7);
+    ctx.roundRect(x - 7, displayPaddles[i] - PADDLE_HALF, 14, 2 * PADDLE_HALF, 7);
     ctx.fill();
   }
   ctx.fillStyle = '#fff4cb';
