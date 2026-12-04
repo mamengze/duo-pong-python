@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131e24">
+  <meta name="referrer" content="no-referrer">
+  <link rel="stylesheet" href="./web/assets/style.css">
+  <script type="module" src="./web/assets/game.js"></script>
+  <title>双人乒乓 · 同网对战</title>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><i></i></span>
+        <div><h1>双人乒乓</h1><p id="networkMode">两人对战</p></div>
+      </div>
+      <button id="leave" class="subtle" type="button" hidden>离开房间</button>
+    </header>
+    <section class="arena" aria-label="乒乓球场">
+      <div class="scoreboard">
+        <div class="side left"><span id="leftName">左球拍</span><strong id="leftScore">0</strong></div>
+        <div class="match-info"><span id="roomLabel">等你开房</span><span>先得 7 分获胜</span></div>
+        <div class="side right"><strong id="rightScore">0</strong><span id="rightName">右球拍</span></div>
+      </div>
+      <div class="court">
+        <canvas id="board" aria-label="球场。电脑移动鼠标，触屏上下拖动来控制球拍。"></canvas>
+        <div id="overlay" class="overlay">
+          <div class="modal">
+            <h2 id="title">约一局？</h2>
+            <p id="message">开一个房间，把邀请链接发给同一网络的朋友。</p>
+            <button id="action" class="primary" type="button">创建房间</button>
+            <div id="invitePanel" class="invite" hidden>
+              <label for="invite">邀请链接</label>
+              <div><input id="invite" type="text" readonly spellcheck="false"><button id="copy" class="primary" type="button">复制</button></div>
+            </div>
+          </div>
+        </div>
+        <p id="countdown" class="countdown" hidden aria-hidden="true"></p>
+      </div>
+    </section>
+    <footer><p id="status" role="status">邀请一位同网好友加入。</p><p>鼠标移动 · 触屏上下拖动</p></footer>
+  </main>
+</body>
+</html>

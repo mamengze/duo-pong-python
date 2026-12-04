@@ -1,0 +1,70 @@
+/* Local two-player game. Colors also identify each player on the court. */
+:root {
+  color-scheme: dark;
+  --page: #131e24;
+  --panel: #1c2b30;
+  --line: #3a5156;
+  --ink: #f5f0dc;
+  --muted: #b8c5c5;
+  --cyan: #79e2ca;
+  --orange: #ffaf76;
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  background: var(--page);
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { width: min(1080px, calc(100% - 48px)); margin: 30px auto; }
+.masthead, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.masthead { padding-bottom: 22px; }
+.brand { display: flex; gap: 13px; align-items: center; }
+.mark { display: grid; width: 46px; height: 46px; place-items: center; position: relative; border: 1px solid var(--line); border-radius: 11px; }
+.mark::before, .mark::after { position: absolute; width: 4px; height: 16px; border-radius: 5px; background: var(--cyan); content: ""; }
+.mark::before { left: 10px; top: 10px; }
+.mark::after { right: 10px; bottom: 9px; background: var(--orange); }
+.mark i { width: 7px; height: 7px; background: var(--ink); border-radius: 50%; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 26px; line-height: 1.1; letter-spacing: .05em; }
+.brand p, footer p, .match-info { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.brand p { margin-top: 5px; }
+.arena { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--panel); }
+.scoreboard { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; min-height: 79px; padding: 8px 24px; border-bottom: 1px solid var(--line); }
+.side { display: flex; gap: 13px; align-items: center; }
+.side span { font-size: 15px; }
+.side strong { font-size: 42px; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; }
+.left { color: var(--cyan); }
+.right { color: var(--orange); justify-content: end; }
+.match-info { text-align: center; display: grid; gap: 2px; }
+#roomLabel { color: var(--ink); font-weight: 650; }
+.court { position: relative; width: 100%; min-height: 320px; aspect-ratio: 16 / 9; background: #10282b; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.overlay { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; background: #1323268c; }
+.modal { width: min(490px, 100%); padding: 25px; text-align: center; border: 1px solid #526b6b; background: #1d3135; border-radius: 15px; box-shadow: 0 14px 50px #08191988; }
+.modal h2 { font-size: clamp(29px, 5vw, 46px); line-height: 1.16; }
+.modal p { margin: 12px 0 20px; color: var(--muted); font-size: 16px; line-height: 1.6; }
+button, input { font: inherit; }
+button { cursor: pointer; font-weight: 700; border: 1px solid transparent; border-radius: 9px; padding: 10px 16px; min-height: 42px; }
+button:disabled { cursor: wait; opacity: .58; }
+button:focus-visible, input:focus-visible { outline: 3px solid #fff4b4; outline-offset: 3px; }
+.primary { color: #112824; background: var(--cyan); }
+.primary:hover:not(:disabled) { background: #a3f5e1; }
+.subtle { background: #1d3135; border-color: var(--line); color: var(--ink); }
+.subtle:hover { background: #2d464a; }
+.invite { text-align: left; }
+.invite > div { display: flex; gap: 8px; }
+.invite label { display: block; margin: 8px 0 5px; font-size: 14px; color: var(--muted); }
+input { min-width: 0; width: 100%; padding: 8px; border-radius: 8px; border: 1px solid #5a7472; background: #102427; color: var(--ink); }
+.countdown { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; color: var(--ink); font-weight: 720; font-size: 54px; text-shadow: 0 3px 22px #071c20; }
+footer { padding: 12px 0 20px; }
+footer p:last-child { text-align: right; }
+@media (max-width: 600px) {
+  main { width: calc(100% - 20px); margin: 14px auto; }
+  .masthead { padding-bottom: 15px; }
+  .scoreboard { min-height: 66px; padding: 8px 10px; gap: 6px; }
+  .side { gap: 5px; }
+  .side span { font-size: 12px; }
+  .side strong { font-size: 32px; }
+  .match-info, footer p { font-size: 12px; }
+  .modal { padding: 19px 14px; }
+}
