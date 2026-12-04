@@ -13,6 +13,16 @@
 
 GitHub Pages 托管页面。Python 在房主电脑上处理球拍、碰撞和计分，WebSocket 通过 [localhost.run](https://localhost.run/docs) 的临时 HTTPS 转发连到房主。免费转发地址可能变化，连接中断时可重启房主再分享新链接。
 
+## 公网房间服务部署
+
+在 Python 3.10 或更新版的主机上，把 `server.py`、`match.py` 和 `requirements.txt` 放到 `/srv/duo-pong/app`，在该目录创建 `.venv` 及安装依赖。使用 `deploy/duo-pong.service` 作为独立 systemd 服务，绑定到 `127.0.0.1:4180`。
+
+在现有 HTTPS 站点内引入 `deploy/caddy-route.caddy` 的路由，验证 Caddy 配置后重载。`/duo-pong/healthz` 应显示 `"public":true`。反代会去掉 `/duo-pong` 前缀，向 Python 传递 `/api/rooms` 与 `/play`。反代应覆盖 `X-Pong-Client-IP`，公网入口只需 HTTPS。
+
+确认服务可访问后，将 `index.html` 的 `pong-room-service` 设置为公网服务地址，例如 `https://部署地址/duo-pong/`（保留尾部斜杠），再发布 GitHub Pages。`pong-site-url` 和服务启动参数 `--site-url` 都使用正式游戏网址。发布后，用两个独立浏览器互相邀请和开房，验证两间房各自的比分、球拍、刷新复位和重开。
+
+房间由单个 Python 进程维护，无数据库依赖。刷新可恢复席位。服务重启后，玩家可以通过首页创建新房间。
+
 ## 同网运行
 
 1. 房主电脑安装 Python 3.12 或 3.13，双击 `启动房主.bat`。首次会安装项目依赖。

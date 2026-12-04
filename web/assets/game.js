@@ -7,10 +7,15 @@ const desktopPointer = matchMedia('(any-pointer: fine)').matches;
 const colors = ['#79e2ca', '#ffaf76'];
 const initial = {paddles: [270, 270], ball: [480, 270], scores: [0, 0], connected: [false, false], countdown: 0, winner: null};
 const params = new URLSearchParams(location.search);
-const pages = location.origin === 'https://mamengze.github.io';
-const serverName = params.get('server') || '';
+const publicSite = new URL(document.querySelector('meta[name="pong-site-url"]')?.content ||
+                           'https://mamengze.github.io/duo-pong-python/');
+const pages = location.origin === publicSite.origin;
+const configuredService = document.querySelector('meta[name="pong-room-service"]')?.content;
+const onlineService = pages && configuredService ? new URL(configuredService) : null;
+const serverName = params.has('room') ? params.get('server') || '' : '';
 const inviteServer = pages && /^[a-z0-9][a-z0-9-]{0,62}\.app\.lhr\.life$/.test(serverName)
   ? serverName : '';
+const isRemote = pages || location.protocol === 'https:';
 const launchKey = new URLSearchParams(location.hash.slice(1)).get('host');
 let hostKey = launchKey || '';
 try {
@@ -35,7 +40,7 @@ let pixelWidth = W, pixelHeight = H;
 let takeAction = null;
 let uiKey = '';
 
-$('networkMode').textContent = pages || location.protocol === 'https:' ? '在线联机 · 两人对战' : '两人对战 · 房主页面';
+$('networkMode').textContent = isRemote ? '在线联机 · 两人对战' : '两人对战 · 房主页面';
 
 function status(text) {
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -69,11 +74,18 @@ async function createRoom() {
   $('action').disabled = true;
   status('正在创建房间…');
   try {
-    const headers = hostKey ? {'X-Pong-Host-Key': hostKey} : {};
-    const res = await fetch('/api/rooms', {method: 'POST', headers});
+    const headers = !pages && hostKey ? {'X-Pong-Host-Key': hostKey} : {};
+    const endpoint = new URL('api/rooms', onlineService ?? location.origin + '/');
+    const res = await fetch(endpoint, {method: 'POST', headers});
     if (res.status === 403) {
       panel('需要房主入口', '请从启动窗口打开房主页面，或使用朋友发来的邀请链接。', '返回首页', goHome);
       status('当前页面没有开房权限。');
+      return;
+    }
+    if (res.status === 429 || res.status === 503) {
+      const detail = await res.json();
+      panel('暂时无法创建', detail.error, '重试', createRoom);
+      status(detail.error);
       return;
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -84,8 +96,9 @@ async function createRoom() {
     store({token: data.token, invite});
     connect();
   } catch {
-    panel('创建房间失败', '请确认房主程序正在运行，然后重试。', '重试', createRoom);
-    status('暂时连不上房主程序。');
+    const detail = onlineService ? '暂时连不上房间服务，请稍后重试。' : '请确认房主程序正在运行，然后重试。';
+    panel('创建房间失败', detail, '重试', createRoom);
+    status(detail);
   }
 }
 
@@ -103,9 +116,10 @@ function connect() {
   uiKey = '';
   panel('正在加入', '正在连接房主，请稍等。');
   status('正在连接…');
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const connection = new WebSocket(inviteServer ? 'wss://' + inviteServer + '/play'
-                                             : protocol + '//' + location.host + '/play');
+  const base = inviteServer ? 'https://' + inviteServer + '/' : (onlineService ?? location.origin + '/');
+  const endpoint = new URL('play', base);
+  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+  const connection = new WebSocket(endpoint);
   socket = connection;
   connection.onopen = () => send({type: 'join', room, token: stored.token || null});
   connection.onmessage = event => {
@@ -282,13 +296,15 @@ $('copy').onclick = async () => {
   }
   status(copied ? '邀请链接已复制。' : '链接已选中，可以手动复制。');
 };
-if (room && (!pages || inviteServer)) {
+if (room && (!pages || inviteServer || onlineService)) {
   connect();
-} else if (pages) {
+} else if (pages && !onlineService) {
   panel('等房主发邀请链接', '朋友从房主发来的链接加入。要自己开异地房，可从项目仓库运行房主程序。',
         '查看开房说明', () => location.assign('https://github.com/mamengze/duo-pong-python#异地联机'));
   status('等候邀请链接。');
 } else {
-  panel('约一局？', '开一个房间，把邀请链接发给朋友。', '创建房间', createRoom);
+  const detail = onlineService ? '创建房间后，你先上场。把邀请链接发给朋友就能对战。' : '开一个房间，把邀请链接发给朋友。';
+  panel('约一局？', detail, '创建房间', createRoom);
+  if (onlineService) status('创建一间房，邀请一位朋友加入。');
 }
 requestAnimationFrame(draw);

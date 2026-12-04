@@ -1,9 +1,10 @@
-"""Serve a browser client and run independent two-seat LAN matches."""
+"""Run independent two-seat matches for the local client or a public site."""
 from argparse import ArgumentParser
 import asyncio
+from collections import deque
 from dataclasses import dataclass, field
 from hmac import compare_digest
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, ip_address
 import json
 from math import isfinite
 from pathlib import Path
@@ -21,6 +22,9 @@ BASE = Path(__file__).resolve().parent
 STEP = 1 / 120
 PLAYER_GRACE = 25
 ROOM_IDLE = 900
+PENDING_ROOM_IDLE = 90
+CREATE_WINDOW = 60
+CREATES_PER_WINDOW = 8
 
 
 @dataclass
@@ -59,18 +63,43 @@ ROOMS = web.AppKey("rooms", dict)
 INVITE_HOST = web.AppKey("invite_host", str)
 PUBLIC_ORIGIN = web.AppKey("public_origin", str)
 HOST_KEY = web.AppKey("host_key", str)
+SITE_URL = web.AppKey("site_url", str)
+CREATE_TIMES = web.AppKey("create_times", dict)
 PAGES_ORIGIN = "https://mamengze.github.io"
 PAGES_URL = PAGES_ORIGIN + "/duo-pong-python/"
 
 
 def same_origin(request, allow_pages=False):
     origin = request.headers.get("Origin")
+    if site := request.app[SITE_URL]:
+        return origin == origin_of(site)
     allowed = {f"{request.scheme}://{request.host}"}
     if request.app[PUBLIC_ORIGIN]:
         allowed.add(request.app[PUBLIC_ORIGIN])
         if allow_pages:
             allowed.add(PAGES_ORIGIN)
     return origin in allowed
+
+
+def origin_of(url):
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def client_address(request):
+    remote = request.remote
+    if remote in {"127.0.0.1", "::1"}:
+        # A reverse proxy must overwrite this header with the real peer address.
+        try:
+            return str(ip_address(request.headers.get("X-Pong-Client-IP", "")))
+        except ValueError:
+            pass
+    return remote
+
+
+def trim_creations(times, now):
+    while times and now - times[0] >= CREATE_WINDOW:
+        times.popleft()
 
 
 def lan_ipv4():
@@ -85,26 +114,40 @@ def lan_ipv4():
 async def create_room(request):
     if not same_origin(request):
         raise web.HTTPForbidden()
+    site = request.app[SITE_URL]
+    response_headers = {"Cache-Control": "no-store"}
+    if site:
+        response_headers["Access-Control-Allow-Origin"] = origin_of(site)
+        response_headers["Vary"] = "Origin"
     host_key = request.app[HOST_KEY]
     supplied_key = request.headers.get("X-Pong-Host-Key", "").encode("utf-8")
     if host_key and not compare_digest(supplied_key, host_key.encode("ascii")):
         raise web.HTTPForbidden()
     rooms = request.app[ROOMS]
     if len(rooms) >= 32:
-        return web.json_response({"error": "房间已满，请稍后再试。"}, status=503)
+        return web.json_response({"error": "房间已满，请稍后再试。"}, status=503, headers=response_headers)
+    if site:
+        now = monotonic()
+        times = request.app[CREATE_TIMES].setdefault(client_address(request), deque())
+        trim_creations(times, now)
+        if len(times) >= CREATES_PER_WINDOW:
+            return web.json_response({"error": "开房太频繁，请稍后再试。"}, status=429, headers=response_headers)
+        times.append(now)
     key = token_urlsafe(9)
     room = rooms[key] = Room()
-    host, separator, port = request.host.rpartition(":")
-    display_host = request.host
-    if separator and host in ("localhost", "127.0.0.1"):
-        display_host = f"{request.app[INVITE_HOST]}:{port}"
     public_origin = request.app[PUBLIC_ORIGIN]
-    if public_origin:
+    if site:
+        invite = f"{site}?{urlencode({'room': key})}"
+    elif public_origin:
         params = urlencode({"room": key, "server": urlsplit(public_origin).hostname})
         invite = f"{PAGES_URL}?{params}"
     else:
+        host, separator, port = request.host.rpartition(":")
+        display_host = request.host
+        if separator and host in ("localhost", "127.0.0.1"):
+            display_host = f"{request.app[INVITE_HOST]}:{port}"
         invite = f"{request.scheme}://{display_host}/?room={key}"
-    return web.json_response({"room": key, "token": room.host.token, "invite": invite})
+    return web.json_response({"room": key, "token": room.host.token, "invite": invite}, headers=response_headers)
 
 
 async def match_clock(app):
@@ -125,11 +168,20 @@ async def match_clock(app):
             debt -= STEP
         if now >= cleanup_at:
             cleanup_at = now + 5
+            current = monotonic()
+            hosted = bool(app[SITE_URL])
             for key, room in list(rooms.items()):
                 if any(room.connected):
-                    room.empty_since = now
-                elif now - room.empty_since > ROOM_IDLE:
-                    del rooms[key]
+                    room.empty_since = current
+                else:
+                    pending = hosted and room.guest is None and room.host.disconnected_at == 0
+                    if current - room.empty_since > (PENDING_ROOM_IDLE if pending else ROOM_IDLE):
+                        del rooms[key]
+            creation_times = app[CREATE_TIMES]
+            for address, times in list(creation_times.items()):
+                trim_creations(times, current)
+                if not times:
+                    del creation_times[address]
 
 
 async def run_clock(app):
@@ -235,6 +287,10 @@ async def home(_request):
     return web.FileResponse(BASE / "index.html")
 
 
+async def health(request):
+    return web.json_response({"status": "ok", "service": "duo-pong", "public": bool(request.app[SITE_URL])})
+
+
 async def close_matches(app):
     for room in app[ROOMS].values():
         for seat in (room.host, room.guest):
@@ -242,17 +298,22 @@ async def close_matches(app):
                 await seat.socket.close(code=1001)
 
 
-def build_app(invite_host, public_origin="", host_key=""):
+def build_app(invite_host, public_origin="", host_key="", *, site_url=""):
     app = web.Application(client_max_size=4096)
     app[ROOMS] = {}
     app[INVITE_HOST] = invite_host
     app[PUBLIC_ORIGIN] = public_origin
     app[HOST_KEY] = host_key
+    app[SITE_URL] = site_url
+    app[CREATE_TIMES] = {}
     app.cleanup_ctx.append(run_clock)
     app.on_shutdown.append(close_matches)
-    app.router.add_get("/", home)
+    app.router.add_get("/healthz", health)
     app.router.add_post("/api/rooms", create_room)
     app.router.add_get("/play", play)
+    if site_url:
+        return app
+    app.router.add_get("/", home)
     for filename in ("game.js", "style.css"):
         async def asset(_request, name=filename):
             return web.FileResponse(BASE / "web" / "assets" / name)
@@ -261,12 +322,21 @@ def build_app(invite_host, public_origin="", host_key=""):
 
 
 def main():
-    parser = ArgumentParser(description="同网双人乒乓房主服务")
+    parser = ArgumentParser(description="双人乒乓房间服务")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--bind", default="0.0.0.0", help="服务监听地址")
     parser.add_argument("--invite-host", type=IPv4Address, help="多网卡时指定 Wi-Fi 的 IPv4")
     parser.add_argument("--open", action="store_true", help="服务启动后打开房主页面")
+    parser.add_argument("--site-url", default="", help="启用公网房间模式并指定 HTTPS 游戏页面")
     args = parser.parse_args()
+    if args.site_url:
+        site = urlsplit(args.site_url)
+        if (site.scheme not in {"https", "http"} or not site.hostname or
+                site.username or site.password or site.query or site.fragment or
+                (site.scheme == "http" and site.hostname not in {"127.0.0.1", "localhost", "::1"})):
+            parser.error("--site-url 必须为 HTTPS 页面，或测试用的本机 HTTP 页面")
+        web.run_app(build_app("", site_url=args.site_url), host=args.bind, port=args.port)
+        return
     invite_host = str(args.invite_host or lan_ipv4())
     print(f"房主打开 http://127.0.0.1:{args.port}/")
     print(f"同网络地址 http://{invite_host}:{args.port}/")

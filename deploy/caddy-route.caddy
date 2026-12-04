@@ -1,0 +1,5 @@
+handle_path /duo-pong/* {
+    reverse_proxy 127.0.0.1:4180 {
+        header_up X-Pong-Client-IP {remote_host}
+    }
+}
