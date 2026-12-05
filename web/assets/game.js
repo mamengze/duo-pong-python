@@ -1,3 +1,5 @@
+import {Timeline} from './timeline.mjs?v=4';
+
 const $ = id => document.getElementById(id);
 const canvas = $('board');
 const ctx = canvas.getContext('2d');
@@ -29,6 +31,10 @@ let room = params.get('room');
 let side = null;
 let invite = '';
 let retry;
+let pingTimer;
+let timeline = new Timeline();
+let ballGeneration = -1;
+let displayBall = [...initial.ball];
 let stopped = false;
 let dragging = null;
 let nextTarget = null;
@@ -111,6 +117,9 @@ function markSide(joinedSide) {
 
 function connect() {
   if (stopped) return;
+  clearInterval(pingTimer);
+  timeline = new Timeline();
+  ballGeneration = -1;
   const stored = restore();
   invite = stored.invite || '';
   uiKey = '';
@@ -121,7 +130,16 @@ function connect() {
   endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
   const connection = new WebSocket(endpoint);
   socket = connection;
-  connection.onopen = () => send({type: 'join', room, token: stored.token || null});
+  connection.onopen = () => {
+    send({type: 'join', room, token: stored.token || null});
+    const ping = () => {
+      if (socket === connection && connection.readyState === WebSocket.OPEN) {
+        connection.send(JSON.stringify({type: 'ping', sent: performance.now()}));
+      }
+    };
+    ping();
+    pingTimer = setInterval(ping, 2000);
+  };
   connection.onmessage = event => {
     if (socket !== connection) return;
     const data = JSON.parse(event.data);
@@ -136,12 +154,15 @@ function connect() {
       store({token: data.token, invite});
     }
     if (data.type === 'state') {
+      timeline.push(data, performance.now());
       snapshot = data;
       renderState();
     }
+    if (data.type === 'pong') timeline.pong(data.sent, data.time, performance.now());
   };
   connection.onclose = () => {
     if (stopped || socket !== connection) return;
+    clearInterval(pingTimer);
     dragging = null;
     nextTarget = null;
     mouseTarget = null;
@@ -155,6 +176,7 @@ function connect() {
 function goHome() {
   stopped = true;
   clearTimeout(retry);
+  clearInterval(pingTimer);
   socket?.close();
   const url = new URL(location.href);
   url.searchParams.delete('room');
@@ -185,8 +207,6 @@ function renderState() {
     }
     status(state.winner !== null ? '本局结束。' : active ? '连接正常，' + (side === 0 ? '你控制左球拍。' : '你控制右球拍。') : '等待另一位玩家。');
   }
-  $('countdown').hidden = !active || state.countdown <= 0 || state.winner !== null;
-  if (!$('countdown').hidden) $('countdown').textContent = String(Math.ceil(state.countdown));
 }
 
 function move(event) {
@@ -241,6 +261,21 @@ function draw(now) {
   sendMove(now);
   const elapsed = lastDraw === null ? 1 / 60 : Math.min(now - lastDraw, 50) / 1000;
   lastDraw = now;
+  const presentation = timeline.sample(now, snapshot);
+  const live = socket?.readyState === WebSocket.OPEN && snapshot.connected.every(Boolean) && snapshot.winner === null;
+  const countdown = live ? presentation.countdown : 0;
+  $('countdown').hidden = countdown <= 0;
+  if (countdown > 0) {
+    const text = String(Math.ceil(countdown));
+    if ($('countdown').textContent !== text) $('countdown').textContent = text;
+  }
+  if (ballGeneration !== timeline.generation || !live || countdown > 0) {
+    displayBall = [...presentation.ball];
+    ballGeneration = timeline.generation;
+  } else {
+    const blend = 1 - Math.exp(-25 * elapsed);
+    displayBall = displayBall.map((value, i) => value + (presentation.ball[i] - value) * blend);
+  }
 
   ctx.setTransform(pixelWidth / W, 0, 0, pixelHeight / H, 0, 0);
   ctx.fillStyle = '#10282b';
@@ -268,7 +303,7 @@ function draw(now) {
   }
   ctx.fillStyle = '#fff4cb';
   ctx.beginPath();
-  ctx.arc(snapshot.ball[0], snapshot.ball[1], 10, 0, Math.PI * 2);
+  ctx.arc(displayBall[0], displayBall[1], 10, 0, Math.PI * 2);
   ctx.fill();
   requestAnimationFrame(draw);
 }

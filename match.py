@@ -26,6 +26,7 @@ class Match:
     direction: int = 1
     winner: int | None = None
     touches: int = 0
+    serve_vy: float = 0
 
     def move(self, side: int, fraction: float) -> None:
         y = fraction * HEIGHT
@@ -39,10 +40,12 @@ class Match:
             distance = PADDLE_SPEED * seconds
             self.paddles[index] += max(-distance, min(distance, delta))
         if self.countdown > 0:
+            if not self.serve_vy:
+                self.serve_vy = self.random.choice((-1, 1)) * self.random.uniform(95, 220)
             self.countdown = max(0, self.countdown - seconds)
             if not self.countdown:
                 self.vx = self.direction * 430
-                self.vy = self.random.choice((-1, 1)) * self.random.uniform(95, 220)
+                self.vy = self.serve_vy
             return
 
         last_x, last_y = self.x, self.y
@@ -83,3 +86,4 @@ class Match:
         self.countdown = 1.45
         self.direction = -1 if side == 1 else 1
         self.touches = 0
+        self.serve_vy = 0

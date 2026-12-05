@@ -4,6 +4,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 from threading import Thread
@@ -158,11 +159,11 @@ def local():
             path = urlsplit(self.path).path
             if path == PREFIX:
                 mime = "text/html; charset=utf-8"
-                data = (ROOT / "index.html").read_text(encoding="utf-8").replace(PAGES, site).replace(
-                    'name="pong-room-service" content=""', f'name="pong-room-service" content="{backend}"',
-                ).encode("utf-8")
-            elif path.removeprefix(PREFIX) in ("web/assets/game.js", "web/assets/style.css"):
-                mime = "text/javascript" if path.endswith(".js") else "text/css"
+                source = (ROOT / "index.html").read_text(encoding="utf-8").replace(PAGES, site)
+                data = re.sub(r'name="pong-room-service" content="[^"]*"',
+                              f'name="pong-room-service" content="{backend}"', source).encode("utf-8")
+            elif path.removeprefix(PREFIX) in ("web/assets/game.js", "web/assets/timeline.mjs", "web/assets/style.css"):
+                mime = "text/javascript" if path.endswith((".js", ".mjs")) else "text/css"
                 data = (ROOT / path.removeprefix(PREFIX)).read_bytes()
             else:
                 self.send_error(404)

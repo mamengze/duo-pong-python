@@ -44,6 +44,7 @@ class Room:
     guest: Seat | None = None
     match: Match = field(default_factory=Match)
     empty_since: float = field(default_factory=monotonic)
+    round_id: str = field(default_factory=lambda: token_urlsafe(6))
 
     @property
     def connected(self):
@@ -55,6 +56,9 @@ class Room:
             "type": "state", "connected": self.connected,
             "scores": match.scores, "paddles": [round(y, 2) for y in match.paddles],
             "ball": [round(match.x, 2), round(match.y, 2)],
+            "velocity": [round(match.vx, 3), round(match.vy, 3)],
+            "serve_velocity": [match.direction * 430, round(match.serve_vy, 3)],
+            "time": monotonic() * 1000, "round_id": self.round_id,
             "countdown": round(match.countdown, 2), "winner": match.winner,
         }
 
@@ -216,6 +220,7 @@ def claim_seat(room, token):
     room.guest = Seat()
     if guest:
         room.match = Match()
+        room.round_id = token_urlsafe(6)
     return 1, room.guest
 
 
@@ -259,6 +264,7 @@ async def play(request):
         await socket_.send_json({"type": "joined", "side": side, "token": seat.token})
         writer = asyncio.create_task(send_snapshots(socket_, room))
         last_input = 0.0
+        last_ping = 0.0
         async for message in socket_:
             if seat.socket is not socket_:
                 break
@@ -272,6 +278,13 @@ async def play(request):
                     last_input = now
             elif data.get("type") == "again" and side == 0 and room.match.winner is not None:
                 room.match = Match()
+                room.round_id = token_urlsafe(6)
+            elif data.get("type") == "ping":
+                now = monotonic()
+                sent = data.get("sent")
+                if type(sent) in (int, float) and isfinite(sent) and now - last_ping >= .5:
+                    await socket_.send_json({"type": "pong", "sent": sent, "time": monotonic() * 1000})
+                    last_ping = now
     finally:
         if seat.socket is socket_:
             seat.socket = None
@@ -314,7 +327,7 @@ def build_app(invite_host, public_origin="", host_key="", *, site_url=""):
     if site_url:
         return app
     app.router.add_get("/", home)
-    for filename in ("game.js", "style.css"):
+    for filename in ("game.js", "timeline.mjs", "style.css"):
         async def asset(_request, name=filename):
             return web.FileResponse(BASE / "web" / "assets" / name)
         app.router.add_get("/web/assets/" + filename, asset)
