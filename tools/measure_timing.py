@@ -15,7 +15,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = "https://mamengze.github.io/duo-pong-python/"
 PROBE = """(() => {
-  const probe = window.timingProbe = {frames: [], draws: []};
+  const probe = window.timingProbe = {frames: [], draws: [], rtts: []};
   const jitter = false;
   const onmessage = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage');
   window.WebSocket = class extends WebSocket {
@@ -28,6 +28,7 @@ PROBE = """(() => {
           const deliver = event => {
             const state = JSON.parse(event.data);
             if (state.type === 'state') probe.frames.push({received: performance.now(), ...state});
+            if (state.type === 'pong') probe.rtts.push(performance.now() - state.sent);
             handler.call(this, event);
           };
           // Emulate downstream transport batches without changing the game server.
@@ -81,6 +82,17 @@ def summarize(probe):
         else:
             moving_steps.append(distance)
     serves = []
+    visual_serves = []
+    visible_start = last_visible = None
+    for draw in draws:
+        if draw["countdown"]:
+            if visible_start is None:
+                visible_start = draw["time"]
+            last_visible = draw["time"]
+        elif visible_start is not None and abs(draw["x"] - 480) + abs(draw["y"] - 270) > 1:
+            visual_serves.append({"visible_countdown_ms": round(last_visible - visible_start),
+                                  "ball_start_after_countdown_ms": round(draw["time"] - last_visible)})
+            visible_start = last_visible = None
     start = None
     for frame in frames:
         if frame["countdown"] > 0 and start is None:
@@ -94,11 +106,12 @@ def summarize(probe):
         buckets[int((frame["received"] - first) / 1000)] += 1
     return {"state_hz": round(1000 * (len(frames) - 1) / (last - first), 2),
             "state_arrival_gap_ms": distribution(arriving), "server_send_gap_ms": distribution(sent),
+            "round_trip_ms": distribution(probe.get("rtts", [])),
             "states_per_second": list(buckets.values()),
             "render_hz": round(1000 * (len(draws) - 1) / (draws[-1]["time"] - draws[0]["time"]), 2),
             "render_gap_ms": distribution(draw_gaps), "moving_ball_step_px": distribution(moving_steps),
             "identical_ball_draws_outside_countdown": held,
-            "moving_ball_draws": len(moving_steps), "serves": serves}
+            "moving_ball_draws": len(moving_steps), "serves": serves, "visual_serves": visual_serves}
 
 
 def measure(direct, script_path, url=PAGES, jitter=False):
@@ -113,6 +126,8 @@ def measure(direct, script_path, url=PAGES, jitter=False):
             if script_path:
                 context.route("**/web/assets/game.js*", lambda route: route.fulfill(
                     path=str(script_path), content_type="text/javascript"))
+                context.route("**/web/assets/timeline.mjs*", lambda route: route.fulfill(
+                    path=str(ROOT / "web/assets/timeline.mjs"), content_type="text/javascript"))
         host, guest = [context.new_page() for context in contexts]
         errors = []
         for page in (host, guest):
